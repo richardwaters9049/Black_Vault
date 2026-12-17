@@ -23,13 +23,14 @@
 - [Sprint 11 — acceptance and scope](sprints/sprint-11/SPRINT_11_RELEASE_ACCEPTANCE.md)
 - [Sprint 12 — release preparation](sprints/sprint-12/SPRINT_12_RELEASE_PREPARATION.md)
 
-## Transfer foundation and future work
+## Secure sharing and transfer
 
-Identity/contact management is implemented. Rust package cryptography/parsing exists and is tested; application send/receive remains deferred.
+The Rust cryptographic/parser foundation and identity/contact management exist. Native package export/import, Received Vaults and durable replay tracking remain future implementation work.
 
+- [Secure sharing implementation and security guide](architecture/SECURE_SHARING_EXECUTION_GUIDE.md) — ordered coding-AI milestones, security invariants and acceptance gates.
 - [Secure Transfer Protocol](security/SECURE_TRANSFER_PROTOCOL.md)
 - [Transfer Threat Model](security/TRANSFER_THREAT_MODEL.md)
-- [Implementation status and future phases](architecture/SECURE_SHARING_IMPLEMENTATION_PLAN.md)
+- [Implementation status and existing phase plan](architecture/SECURE_SHARING_IMPLEMENTATION_PLAN.md)
 
 ## Historical evidence
 
