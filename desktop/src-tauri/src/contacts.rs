@@ -1,5 +1,7 @@
 use crate::transfer::PublicIdentity;
+use hmac::{Hmac, KeyInit, Mac};
 use serde::{Deserialize, Serialize};
+use sha2::Sha256;
 use std::{
     collections::BTreeMap,
     fs::{self, OpenOptions},
@@ -14,6 +16,18 @@ const STORE_MAGIC: &str = "BLACKVAULT-CONTACTS";
 const STORE_VERSION: u16 = 1;
 const STORE_FILE: &str = "contacts.json";
 const MAX_STORE_BYTES: u64 = 1024 * 1024;
+const ENVELOPE_MAGIC: &str = "BLACKVAULT-AUTHENTICATED";
+const ENVELOPE_VERSION: u16 = 1;
+const CONTACT_DOMAIN: &[u8] = b"black-vault/contact-store/v1\0";
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AuthenticatedEnvelope {
+    magic: String,
+    version: u16,
+    payload: String,
+    tag: String,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -204,32 +218,114 @@ impl ContactBook {
 
 pub(crate) struct ContactStore {
     root: PathBuf,
+    secrets: std::sync::Arc<dyn IntegrityKeyStore>,
+}
+
+pub(crate) trait IntegrityKeyStore: Send + Sync {
+    fn get_integrity_key(
+        &self,
+    ) -> Result<zeroize::Zeroizing<[u8; 32]>, crate::identity_store::IdentityStoreError>;
+    fn set_integrity_key(
+        &self,
+        key: &[u8; 32],
+    ) -> Result<(), crate::identity_store::IdentityStoreError>;
+}
+impl IntegrityKeyStore for crate::identity_store::OsSecretStore {
+    fn get_integrity_key(
+        &self,
+    ) -> Result<zeroize::Zeroizing<[u8; 32]>, crate::identity_store::IdentityStoreError> {
+        crate::identity_store::OsSecretStore::get_integrity_key(self)
+    }
+    fn set_integrity_key(
+        &self,
+        key: &[u8; 32],
+    ) -> Result<(), crate::identity_store::IdentityStoreError> {
+        crate::identity_store::OsSecretStore::set_integrity_key(self, key)
+    }
 }
 
 impl ContactStore {
     pub(crate) fn new(root: PathBuf) -> Self {
-        Self { root }
+        Self {
+            root,
+            secrets: std::sync::Arc::new(crate::identity_store::OsSecretStore),
+        }
+    }
+    #[cfg(test)]
+    pub(crate) fn with_key_store(
+        root: PathBuf,
+        secrets: std::sync::Arc<dyn IntegrityKeyStore>,
+    ) -> Self {
+        Self { root, secrets }
     }
 
     pub(crate) fn load(&self) -> Result<ContactBook, ContactError> {
         let path = self.root.join(STORE_FILE);
-        if !path.exists() {
-            return Ok(ContactBook::default());
+        let exists = path.exists();
+        let key = match self.secrets.get_integrity_key() {
+            Ok(key) => key,
+            Err(crate::identity_store::IdentityStoreError::NotFound) if !exists => {
+                let mut key = zeroize::Zeroizing::new([0u8; 32]);
+                getrandom::fill(key.as_mut()).map_err(|_| ContactError::StorageFailure)?;
+                self.secrets
+                    .set_integrity_key(&key)
+                    .map_err(|_| ContactError::StorageFailure)?;
+                let empty = ContactBook::default();
+                self.save(&empty)?;
+                return Ok(empty);
+            }
+            Err(_) => return Err(ContactError::CorruptStore),
+        };
+        if !exists {
+            return Err(ContactError::CorruptStore);
         }
-
-        let bytes = read_store_file(&path)?;
-        let document = serde_json::from_slice(&bytes).map_err(|_| ContactError::CorruptStore)?;
+        let envelope = read_store_file(&path)?;
+        let wrapper: AuthenticatedEnvelope =
+            serde_json::from_slice(&envelope).map_err(|_| ContactError::CorruptStore)?;
+        if wrapper.magic != ENVELOPE_MAGIC || wrapper.version != ENVELOPE_VERSION {
+            return Err(ContactError::CorruptStore);
+        }
+        let payload =
+            base64::Engine::decode(&base64::engine::general_purpose::STANDARD, wrapper.payload)
+                .map_err(|_| ContactError::CorruptStore)?;
+        let tag = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, wrapper.tag)
+            .map_err(|_| ContactError::CorruptStore)?;
+        let mut mac =
+            Hmac::<Sha256>::new_from_slice(key.as_ref()).map_err(|_| ContactError::CorruptStore)?;
+        mac.update(CONTACT_DOMAIN);
+        mac.update(&payload);
+        mac.verify_slice(&tag)
+            .map_err(|_| ContactError::CorruptStore)?;
+        let document = serde_json::from_slice(&payload).map_err(|_| ContactError::CorruptStore)?;
         ContactBook::from_document(document)
     }
 
     pub(crate) fn save(&self, contacts: &ContactBook) -> Result<(), ContactError> {
         self.ensure_root()?;
-        let bytes = serde_json::to_vec_pretty(&contacts.to_document())
+        let key = self
+            .secrets
+            .get_integrity_key()
             .map_err(|_| ContactError::StorageFailure)?;
-        if bytes.len() as u64 > MAX_STORE_BYTES {
+        let payload = serde_json::to_vec_pretty(&contacts.to_document())
+            .map_err(|_| ContactError::StorageFailure)?;
+        if payload.len() as u64 > MAX_STORE_BYTES {
             return Err(ContactError::StorageFailure);
         }
 
+        let mut mac = Hmac::<Sha256>::new_from_slice(key.as_ref())
+            .map_err(|_| ContactError::StorageFailure)?;
+        mac.update(CONTACT_DOMAIN);
+        mac.update(&payload);
+        let wrapper = AuthenticatedEnvelope {
+            magic: ENVELOPE_MAGIC.into(),
+            version: ENVELOPE_VERSION,
+            payload: base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &payload),
+            tag: base64::Engine::encode(
+                &base64::engine::general_purpose::STANDARD,
+                mac.finalize().into_bytes(),
+            ),
+        };
+        let bytes = serde_json::to_vec(&wrapper).map_err(|_| ContactError::StorageFailure)?;
         let temp = self
             .root
             .join(format!(".contacts.{}.tmp", crate::file_crypto::random_id()));

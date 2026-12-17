@@ -11,6 +11,7 @@ const ACCOUNT: &str = "transfer-identity-v1";
 const RECORD_VERSION: u8 = 1;
 const SECRET_LEN: usize = 64;
 const RECORD_LEN: usize = 1 + SECRET_LEN;
+const INTEGRITY_ACCOUNT: &str = "sharing-integrity-v1";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum IdentityStoreError {
@@ -119,6 +120,26 @@ pub(crate) struct OsSecretStore;
 impl OsSecretStore {
     fn entry() -> Result<keyring::Entry, IdentityStoreError> {
         keyring::Entry::new(SERVICE, ACCOUNT).map_err(map_keyring_error)
+    }
+
+    pub(crate) fn get_integrity_key(&self) -> Result<Zeroizing<[u8; 32]>, IdentityStoreError> {
+        let entry = keyring::Entry::new(SERVICE, INTEGRITY_ACCOUNT).map_err(map_keyring_error)?;
+        let secret = entry.get_secret().map_err(map_keyring_error)?;
+        if secret.len() != 32 {
+            return Err(IdentityStoreError::Corrupt);
+        }
+        let mut key = Zeroizing::new([0u8; 32]);
+        key.copy_from_slice(&secret);
+        Ok(key)
+    }
+    pub(crate) fn set_integrity_key(&self, secret: &[u8]) -> Result<(), IdentityStoreError> {
+        if secret.len() != 32 {
+            return Err(IdentityStoreError::Corrupt);
+        }
+        keyring::Entry::new(SERVICE, INTEGRITY_ACCOUNT)
+            .map_err(map_keyring_error)?
+            .set_secret(secret)
+            .map_err(map_keyring_error)
     }
 }
 impl SecretStore for OsSecretStore {

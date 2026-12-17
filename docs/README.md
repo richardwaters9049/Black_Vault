@@ -28,6 +28,7 @@
 The Rust cryptographic/parser foundation and identity/contact management exist. Native package export/import, Received Vaults and durable replay tracking remain future implementation work.
 
 - [Secure sharing implementation and security guide](architecture/SECURE_SHARING_EXECUTION_GUIDE.md) — ordered coding-AI milestones, security invariants and acceptance gates.
+- [Milestone 0 audit and design decisions](architecture/SECURE_SHARING_MILESTONE_0_DECISIONS.md) — verified implementation baseline, storage limits and decisions for trust integrity, package creation and replay-safe acceptance.
 - [Secure Transfer Protocol](security/SECURE_TRANSFER_PROTOCOL.md)
 - [Transfer Threat Model](security/TRANSFER_THREAT_MODEL.md)
 - [Implementation status and existing phase plan](architecture/SECURE_SHARING_IMPLEMENTATION_PLAN.md)

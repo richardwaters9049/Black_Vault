@@ -15,6 +15,8 @@ mod contacts;
 mod file_crypto;
 mod identity_store;
 mod import_scan;
+#[cfg(test)]
+mod test_support;
 mod transfer;
 mod transfer_codec;
 mod vault;

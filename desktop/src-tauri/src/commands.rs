@@ -170,8 +170,13 @@ mod tests {
                 temporary.path().join("vaults"),
             ))
             .manage(
-                crate::contact_commands::ContactState::load(temporary.path().join("contacts"))
-                    .unwrap(),
+                crate::contact_commands::ContactState::load_with_store(
+                    crate::contacts::ContactStore::with_key_store(
+                        temporary.path().join("contacts"),
+                        std::sync::Arc::new(crate::test_support::MemoryIntegrityStore::default()),
+                    ),
+                )
+                .unwrap(),
             )
             .invoke_handler(tauri::generate_handler![
                 get_desktop_info,

@@ -25,6 +25,16 @@ impl ContactState {
         })
     }
 
+    #[cfg(test)]
+    pub(crate) fn load_with_store(store: ContactStore) -> Result<Self, ContactError> {
+        let contacts = store.load()?;
+        Ok(Self {
+            identity: IdentityManager::os_default(),
+            store,
+            contacts: Mutex::new(contacts),
+        })
+    }
+
     fn read_contacts(&self) -> Result<std::sync::MutexGuard<'_, ContactBook>, ContactError> {
         self.contacts
             .lock()
